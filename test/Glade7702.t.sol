@@ -151,6 +151,59 @@ contract Glade7702Test is Test {
         Glade(eoa).exec(calls, salt);
     }
 
+    function test_exec_revertsBeforeReady() public {
+        vm.startPrank(eoa);
+        Glade(eoa).setDelay(1 days);
+
+        IMulticall3.Call3Value[] memory calls = _bumpCalls();
+        bytes32 salt = bytes32(uint256(3));
+        bytes32 id = Glade(eoa).hashOperation(calls, salt);
+
+        Glade(eoa).queue(calls, salt);
+
+        vm.warp(block.timestamp + 1 days - 1);
+
+        vm.expectRevert(abi.encodeWithSelector(IGlade.ActionNotAllowed.selector, id));
+        Glade(eoa).exec(calls, salt);
+        vm.stopPrank();
+    }
+
+    function test_exec_revertsAfterExpiry() public {
+        vm.startPrank(eoa);
+        Glade(eoa).setDelay(1 days);
+
+        IMulticall3.Call3Value[] memory calls = _bumpCalls();
+        bytes32 salt = bytes32(uint256(4));
+        bytes32 id = Glade(eoa).hashOperation(calls, salt);
+
+        Glade(eoa).queue(calls, salt);
+
+        // ready = block.timestamp + 1 days; expiry = ready + 30 days. Warp past it.
+        vm.warp(block.timestamp + 1 days + Glade(eoa).EXPIRY_WINDOW() + 1);
+
+        vm.expectRevert(abi.encodeWithSelector(IGlade.ActionNotAllowed.selector, id));
+        Glade(eoa).exec(calls, salt);
+        vm.stopPrank();
+    }
+
+    function test_exec_succeedsAtExpiryBoundary() public {
+        vm.startPrank(eoa);
+        Glade(eoa).setDelay(1 days);
+
+        IMulticall3.Call3Value[] memory calls = _bumpCalls();
+        bytes32 salt = bytes32(uint256(5));
+
+        Glade(eoa).queue(calls, salt);
+
+        // exec exactly at ready + EXPIRY_WINDOW must still succeed (boundary inclusive).
+        vm.warp(block.timestamp + 1 days + Glade(eoa).EXPIRY_WINDOW());
+
+        Glade(eoa).exec(calls, salt);
+        vm.stopPrank();
+
+        assertEq(bumper.count(), 1);
+    }
+
     function test_exec_revertsWhenCallFails() public {
         vm.startPrank(eoa);
         Glade(eoa).setDelay(1 days);

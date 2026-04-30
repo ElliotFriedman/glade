@@ -23,6 +23,12 @@ contract Glade is IGlade {
     ///         operation id. Zero means the operation is not queued (or has already executed).
     mapping (bytes32 proposalHash => uint256 executionTime) public queuedActions;
 
+    /// @notice Time window after `executionTime` during which an operation remains
+    ///         executable. Past this window, `exec` reverts with `ActionNotAllowed`.
+    /// @dev Bounds the lifetime of stale queued ops — protects against re-delegation
+    ///      footguns and gas-griefed targets that would otherwise pin an op forever.
+    uint256 public constant EXPIRY_WINDOW = 30 days;
+
     /// @dev Restricts a function to self-calls only. In 7702 the delegating EOA's
     ///      address is `address(this)` at runtime, so this modifier admits the EOA
     ///      itself (and only the EOA). Direct calls to the implementation contract
@@ -116,7 +122,9 @@ contract Glade is IGlade {
 
         /// Checks
         uint256 ready = queuedActions[id];
-        require(ready != 0 && ready <= block.timestamp, ActionNotAllowed(id));
+        require(ready != 0, ActionNotAllowed(id));
+        require(ready <= block.timestamp, ActionNotAllowed(id));
+        require(block.timestamp <= ready + EXPIRY_WINDOW, ActionNotAllowed(id));
         /// Effects
         queuedActions[id] = 0;
         /// Interactions
