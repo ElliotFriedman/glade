@@ -19,10 +19,17 @@ contract EthSender {
     }
 }
 
+contract Reverter {
+    function boom() external payable {
+        revert("boom");
+    }
+}
+
 contract Glade7702Test is Test {
     Glade impl;
     Bumper bumper;
     EthSender sender;
+    Reverter reverter;
 
     uint256 internal eoaPk = 0xA11CE;
     address payable internal eoa;
@@ -35,6 +42,7 @@ contract Glade7702Test is Test {
         impl = new Glade();
         bumper = new Bumper();
         sender = new EthSender();
+        reverter = new Reverter();
 
         vm.signAndAttachDelegation(address(impl), eoaPk);
 
@@ -81,6 +89,32 @@ contract Glade7702Test is Test {
         Glade(eoa).queue(calls, bytes32(uint256(1)));
     }
 
+    function test_queue_revertsOnEmptyCalls() public {
+        vm.startPrank(eoa);
+        Glade(eoa).setDelay(1 days);
+
+        IMulticall3.Call3Value[] memory calls = new IMulticall3.Call3Value[](0);
+
+        vm.expectRevert(IGlade.EmptyCalls.selector);
+        Glade(eoa).queue(calls, bytes32(uint256(1)));
+        vm.stopPrank();
+    }
+
+    function test_queue_revertsOnDuplicateId() public {
+        vm.startPrank(eoa);
+        Glade(eoa).setDelay(1 days);
+
+        IMulticall3.Call3Value[] memory calls = _bumpCalls();
+        bytes32 salt = bytes32(uint256(1));
+        bytes32 id = Glade(eoa).hashOperation(calls, salt);
+
+        Glade(eoa).queue(calls, salt);
+
+        vm.expectRevert(abi.encodeWithSelector(IGlade.ActionAlreadyQueued.selector, id));
+        Glade(eoa).queue(calls, salt);
+        vm.stopPrank();
+    }
+
     function test_queueThenExec_happyPath() public {
         vm.startPrank(eoa);
         Glade(eoa).setDelay(1 days);
@@ -115,6 +149,35 @@ contract Glade7702Test is Test {
         vm.prank(eoa);
         vm.expectRevert(abi.encodeWithSelector(IGlade.ActionNotAllowed.selector, id));
         Glade(eoa).exec(calls, salt);
+    }
+
+    function test_exec_revertsWhenCallFails() public {
+        vm.startPrank(eoa);
+        Glade(eoa).setDelay(1 days);
+
+        bytes memory data = abi.encodeCall(Reverter.boom, ());
+        IMulticall3.Call3Value[] memory calls = new IMulticall3.Call3Value[](1);
+        calls[0] = IMulticall3.Call3Value({
+            target: address(reverter),
+            allowFailure: false,
+            value: 0,
+            callData: data
+        });
+        bytes32 salt = bytes32(uint256(0xbad));
+
+        Glade(eoa).queue(calls, salt);
+        vm.warp(block.timestamp + 1 days);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IGlade.ExecutionFailed.selector,
+                address(reverter),
+                uint256(0),
+                data
+            )
+        );
+        Glade(eoa).exec(calls, salt);
+        vm.stopPrank();
     }
 
     function test_exec_doubleExecReverts() public {
